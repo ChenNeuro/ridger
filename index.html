@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RIDGER · Seen but Not Connected</title>
+<meta name="description" content="Segmentation networks already see the vessels they miss. RIDGER is a training-free readout that connects them.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d0d0d'/%3E%3Cpath d='M9 24V10m0 6c5 0 6-3 7-6m-7 9c6 0 9 1 14-3' stroke='%23fff' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#ffffff; --fg:#0d0d0d; --muted:#62626e; --faint:#9a9aa6; --line:#e8e8ec; --soft:#f5f5f7;
+  --ridger:#E64B35; --control:#3B64B0; --thr:#5E6B78; --def:#A9B0B7; --island:#9DB3E0;
+  --text:640px; --wide:1120px; --pad:clamp(18px, 4vw, 32px); --gap:clamp(64px, 10vw, 128px);
+  --font: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+}
+:root[data-theme="dark"]{ --bg:#0c0c0d; --fg:#f3f3f4; --muted:#a9a9b4; --faint:#7d7d89; --line:#26262b; --soft:#18181b; }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --bg:#0c0c0d; --fg:#f3f3f4; --muted:#a9a9b4; --faint:#7d7d89; --line:#26262b; --soft:#18181b; } }
+*{box-sizing:border-box}
+html{scroll-behavior:smooth; -webkit-text-size-adjust:100%}
+body{margin:0; background:var(--bg); color:var(--fg); font-family:var(--font); font-size:17px; line-height:1.6; -webkit-font-smoothing:antialiased; overflow-x:hidden}
+a{color:inherit}
+img{max-width:100%; height:auto; display:block}
+/* one column: every block shares the same left and right edge; running text is capped for line length */
+.col,.wide{max-width:calc(var(--wide) + 2 * var(--pad)); margin:0 auto; padding:0 var(--pad)}
+.lede,.sub,.say,.cap,.note,.desc,.block > p{max-width:var(--text)}
+/* two columns on wide screens, one column below 960 px; both share the page's left and right edge */
+.split{display:grid; grid-template-columns:minmax(0, 1fr); gap:clamp(20px, 3.4vw, 48px); align-items:start}
+@media (min-width:960px){
+  .split{grid-template-columns:minmax(0, 7fr) minmax(0, 5fr)}
+  .split.even{grid-template-columns:minmax(0, 1fr) minmax(0, 1fr)}
+  .split .side > :first-child{margin-top:0}
+}
+/* hero: title top left, controls and caption bottom left, one framed figure on the right; stacked below 960 px */
+.hero{display:grid; grid-template-columns:minmax(0, 1fr); gap:22px clamp(20px, 3.4vw, 48px); grid-template-areas:"title" "fig" "ctrl"}
+.hero .htitle{grid-area:title} .hero .hfig{grid-area:fig} .hero .hctrl{grid-area:ctrl}
+.hero .legend{margin-top:14px}
+@media (min-width:960px){
+  .hero{grid-template-columns:minmax(0, 5fr) minmax(0, 6fr); grid-template-rows:1fr auto; grid-template-areas:"title fig" "ctrl fig"}
+  .hero .htitle{padding-top:clamp(4px, 2vw, 28px)}
+  .hero .hctrl{align-self:end}
+}
+/* nav */
+nav{position:sticky; top:0; z-index:20; background:color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter:saturate(180%) blur(14px)}
+nav .wide{display:flex; align-items:center; gap:20px; height:54px}
+nav .brand{font-weight:650; letter-spacing:-0.01em; text-decoration:none}
+nav .links{display:flex; gap:22px; margin-left:auto; font-size:14.5px}
+nav .links a{text-decoration:none; color:var(--muted); white-space:nowrap}
+nav .links a:hover{color:var(--fg)}
+.iconbtn{border:0; background:transparent; color:var(--muted); width:32px; height:32px; border-radius:999px; cursor:pointer; font-size:16px; flex:none}
+@media (max-width:640px){ nav .links a:not(.keep){display:none} }
+/* type */
+h1{font-size:clamp(34px, 6vw, 60px); line-height:1.04; letter-spacing:-0.035em; font-weight:620; margin:0 0 18px}
+h2{font-size:clamp(26px, 4vw, 40px); line-height:1.1; letter-spacing:-0.03em; font-weight:620; margin:0 0 14px}
+h3{font-size:18px; letter-spacing:-0.01em; font-weight:620; margin:0 0 6px}
+p{margin:0 0 16px}
+.lede{font-size:clamp(18px, 2.2vw, 21px); line-height:1.5; color:var(--muted); margin:0 0 26px}
+.kicker{font-size:14px; color:var(--faint); margin-bottom:12px}
+.sub{color:var(--muted); font-size:clamp(17px, 2vw, 19px); line-height:1.55; margin:0}
+.cap{font-size:14px; color:var(--faint); margin:12px 0 0; line-height:1.5}
+.btn{display:inline-flex; align-items:center; height:44px; padding:0 22px; border-radius:999px; border:1px solid var(--fg); background:var(--fg); color:var(--bg); font:inherit; font-size:15.5px; font-weight:560; text-decoration:none; cursor:pointer}
+.btn.ghost{background:transparent; color:var(--fg); border-color:var(--line)}
+.btn.ghost:hover{border-color:var(--fg)}
+.btn[aria-disabled="true"]{opacity:.45; cursor:default}
+.btns{display:flex; flex-wrap:wrap; gap:10px}
+.authors{font-size:15px; color:var(--muted); margin:22px 0 0}
+header{padding:clamp(36px, 5vw, 64px) 0 0}
+section{padding-top:var(--gap)}
+.fig{margin-top:clamp(24px, 4vw, 40px)}
+.paper{background:#fff; border-radius:16px; overflow:hidden; border:1px solid var(--line)}
+/* pills */
+.seg{display:inline-grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:3px; background:var(--soft); border-radius:999px; gap:2px; max-width:100%}
+.seg.full{display:grid; width:100%}
+.seg button{border:0; background:transparent; color:var(--muted); font:inherit; font-size:14px; font-weight:560; padding:7px 18px; border-radius:999px; cursor:pointer; white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis; text-align:center}
+.seg.full button{padding:8px 4px}
+.seg button[aria-pressed="true"]{background:var(--fg); color:var(--bg)}
+.bar-top{display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; justify-content:space-between; margin-bottom:12px}
+.legend{display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13.5px; color:var(--muted)}
+.legend i{display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:-1px}
+.reveal{opacity:0; transform:translateY(16px); transition:opacity .6s ease, transform .6s ease}
+.reveal.in{opacity:1; transform:none}
+/* compare */
+.cmp{position:relative; overflow:hidden; --pos:50%; user-select:none; -webkit-user-select:none; touch-action:pan-y; cursor:ew-resize; outline:none}
+.cmp img{width:100%; pointer-events:none; -webkit-user-drag:none}
+.cmp .over{position:absolute; inset:0; clip-path:inset(0 0 0 var(--pos))}
+.cmp .prob{position:absolute; inset:0; opacity:0; transition:opacity .3s}
+.cmp .bar{position:absolute; top:0; bottom:0; left:var(--pos); width:2px; margin-left:-1px; background:#0d0d0d}
+.cmp .knob{position:absolute; top:50%; left:var(--pos); width:38px; height:38px; margin:-19px 0 0 -19px; border-radius:999px; background:#0d0d0d; display:grid; place-items:center; box-shadow:0 3px 12px rgba(0,0,0,.25)}
+.cmp .knob svg{width:18px; height:18px}
+.cmp .tag{position:absolute; top:10px; font-size:12.5px; font-weight:620; padding:4px 10px; border-radius:999px; background:rgba(255,255,255,.94); color:#0d0d0d; transition:opacity .2s}
+.cmp .tag.l{left:10px} .cmp .tag.r{right:10px; color:var(--ridger)}
+.stage1.anim .cmp .over{transition:clip-path .5s cubic-bezier(.2,.7,.2,1)} .stage1.anim .cmp .bar,.stage1.anim .cmp .knob{transition:left .5s cubic-bezier(.2,.7,.2,1)}
+.stage1[data-mode="prob"] .prob{opacity:1}
+.stage1:not([data-mode="compare"]) .bar,.stage1:not([data-mode="compare"]) .knob{opacity:0}
+.stage1:not([data-mode="compare"]) .cmp{cursor:default}
+.stage1[data-mode="prob"] .tag{opacity:0}
+.stage1[data-mode="prob"] .legend{visibility:hidden}
+.cmp.zoom{border-top:1px solid #ececf0}
+/* numbers */
+.nums{display:grid; grid-template-columns:repeat(2, 1fr); gap:32px 32px; margin-top:clamp(28px, 4vw, 44px)}
+.num b{display:block; font-size:clamp(30px, 4.4vw, 44px); letter-spacing:-0.04em; line-height:1; font-weight:620; margin-bottom:10px; white-space:nowrap}
+.num b small{font-size:.48em; color:var(--faint); font-weight:560; letter-spacing:0}
+.num b i{font-style:normal; color:var(--faint); font-weight:400; margin:0 .08em}
+.num span{font-size:14.5px; color:var(--muted); line-height:1.45; display:block}
+.nums.three{grid-template-columns:repeat(auto-fit, minmax(130px, 1fr))}
+@media (min-width:960px){ .nums.four{grid-template-columns:repeat(4, 1fr)} .side .num b{font-size:36px} }
+/* interactive bits */
+svg{display:block; width:100%; height:auto} svg text{font-family:var(--font)}
+#sea{touch-action:none; cursor:ns-resize}
+.ctl{display:grid; grid-template-columns:auto 1fr auto; gap:14px; align-items:center; margin-top:10px}
+.ctl span{font-size:14px; color:var(--muted)} .ctl b{font-family:var(--mono); font-size:13.5px; font-weight:600; min-width:64px; text-align:right}
+.say{font-size:16px; color:var(--muted); margin:14px 0 0; min-height:3.2em}
+.say b{color:var(--fg); font-weight:620}
+input[type=range]{-webkit-appearance:none; appearance:none; width:100%; height:4px; background:var(--line); border-radius:99px; outline:none; margin:10px 0}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; width:22px; height:22px; border-radius:50%; background:var(--fg); border:3px solid var(--bg); box-shadow:0 0 0 1px var(--fg); cursor:pointer}
+input[type=range]::-moz-range-thumb{width:16px; height:16px; border-radius:50%; background:var(--fg); border:3px solid var(--bg); box-shadow:0 0 0 1px var(--fg); cursor:pointer}
+canvas.px{width:100%; height:auto; display:block; border-radius:16px; background:#fff}
+.readout{display:flex; flex-wrap:wrap; gap:8px 28px; align-items:baseline; margin-top:14px; font-size:14.5px; color:var(--muted)}
+.readout b{font-size:24px; letter-spacing:-0.02em; font-weight:620; color:var(--fg); margin-left:6px}
+#rv{max-width:520px; margin-top:16px}
+.legend.under{margin-top:12px}
+/* steps */
+.stepl{display:grid; gap:2px}
+.stepl button{display:grid; grid-template-columns:26px minmax(0, 1fr); text-align:left; border:0; border-left:2px solid var(--line); background:transparent; color:inherit; font:inherit; padding:9px 0 9px 14px; cursor:pointer; opacity:.5; transition:opacity .2s, border-color .2s}
+.stepl button:hover{opacity:.8}
+.stepl button[aria-pressed="true"]{opacity:1; border-left-color:var(--fg)}
+.stepl .n{font-family:var(--mono); font-size:13px; color:var(--faint); padding-top:3px}
+.stepl b{font-size:16.5px; font-weight:620; letter-spacing:-0.01em}
+.stepl .d{grid-column:2; font-size:15px; color:var(--muted); line-height:1.5; margin-top:3px; display:none}
+.stepl button[aria-pressed="true"] .d{display:block}
+@media (min-width:960px){ .stepl .d{display:block} .stepl button{opacity:.62} #how .split > div:first-child{position:sticky; top:74px} }
+.math{font-family:"Cambria Math","STIX Two Math","Times New Roman",serif; font-style:italic; white-space:nowrap}
+/* charts */
+.block{margin-top:clamp(40px, 6vw, 64px)}
+.block > p,.desc{font-size:15px; color:var(--muted); margin:0 0 4px}
+.rows{margin-top:10px}
+.row{display:grid; grid-template-columns:minmax(120px, 34%) 1fr 46px; gap:12px; align-items:center; min-height:32px; font-size:14.5px}
+.row .name{color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.row.us .name{color:var(--fg); font-weight:640}
+.row .val{text-align:right; font-family:var(--mono); font-size:13.5px}
+.track{position:relative; height:28px}
+.track::before{content:""; position:absolute; left:0; right:0; top:50%; height:1px; background:var(--line)}
+.dot{position:absolute; top:50%; width:13px; height:13px; margin:-6.5px 0 0 -6.5px; border-radius:50%; background:var(--thr); box-shadow:0 0 0 2px var(--bg); transition:left .9s cubic-bezier(.2,.7,.2,1)}
+.gain{position:absolute; top:50%; height:3px; margin-top:-1.5px; border-radius:2px; background:var(--thr); width:0; transition:width .9s cubic-bezier(.2,.7,.2,1)}
+.base{position:absolute; top:50%; width:2px; height:12px; margin:-6px 0 0 -1px; background:var(--def)}
+.bar2{position:absolute; left:0; top:50%; height:12px; margin-top:-6px; border-radius:0 4px 4px 0; background:var(--thr); width:0; transition:width .9s cubic-bezier(.2,.7,.2,1)}
+.axis{display:grid; grid-template-columns:minmax(120px, 34%) 1fr 46px; gap:12px; font-size:12.5px; color:var(--faint)}
+.axis .ticks{position:relative; height:18px}
+.axis .ticks span{position:absolute; transform:translateX(-50%)}
+.grp{font-size:13.5px; color:var(--fg); font-weight:600; margin:14px 0 2px}
+.note{font-size:14px; color:var(--faint); margin:8px 0 0}
+@media (max-width:560px){
+  .row{grid-template-columns:1fr 46px; grid-template-areas:"name val" "track track"; row-gap:0; padding:4px 0}
+  .row .name{grid-area:name} .row .val{grid-area:val} .row .track{grid-area:track; height:20px}
+  .axis{grid-template-columns:1fr; } .axis > span{display:none}
+}
+.tip{position:fixed; z-index:50; pointer-events:none; background:#0d0d0d; color:#fff; font-size:13px; line-height:1.4; padding:8px 11px; border-radius:10px; max-width:260px; opacity:0; transition:opacity .12s}
+/* gallery */
+.cases{display:grid; grid-template-columns:repeat(3, 1fr); gap:24px 16px}
+@media (max-width:900px){ .cases{grid-template-columns:repeat(2, 1fr)} }
+@media (max-width:560px){ .cases{grid-template-columns:1fr} }
+.case .meta{display:flex; justify-content:space-between; align-items:baseline; padding:10px 2px 0; font-size:14px; color:var(--muted)}
+.case .meta b{color:var(--fg); font-size:17px; letter-spacing:-0.01em; font-weight:620}
+.case .meta b i{font-style:normal; color:var(--faint); font-weight:400}
+.cmp.solo .knob{width:28px; height:28px; margin:-14px 0 0 -14px} .cmp.solo .knob svg{width:13px; height:13px}
+pre{background:var(--soft); border-radius:14px; padding:18px 20px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-family:var(--mono); font-size:13px; line-height:1.55; margin:26px 0 0}
+@media (min-width:960px){ .split pre{margin:0} }
+footer{padding:var(--gap) 0 56px; color:var(--faint); font-size:13.5px}
+@media (prefers-reduced-motion: reduce){ *{transition:none !important; scroll-behavior:auto !important} .reveal{opacity:1; transform:none} }
+</style>
+</head>
+<body>
+
+<nav><div class="wide">
+  <a class="brand" href="#top">RIDGER</a>
+  <div class="links"><a href="#finding">Finding</a><a href="#demo">Demo</a><a href="#how">How it works</a><a href="#results">Results</a><a href="#gallery">Gallery</a><a class="keep" href="#paper">Paper</a></div>
+  <button class="iconbtn" id="theme" aria-label="Switch between light and dark">◐</button>
+</div></nav>
+
+<header id="top">
+  <div class="wide hero stage1" id="stage1" data-mode="compare">
+    <div class="htitle">
+      <h1>Seen but Not Connected</h1>
+      <p class="lede">Segmentation networks already see the vessels they miss. RIDGER connects them, with no retraining.</p>
+      <div class="btns"><a class="btn" href="paper.pdf">Read the paper</a><a class="btn ghost" href="#demo">Try the demo</a></div>
+      <p class="authors">Yihao Chen and Xuefeng Wang · College of Engineering, Peking University</p>
+    </div>
+    <div class="hfig paper">
+      <div class="cmp" tabindex="0" aria-label="Move across the image to compare the 0.5 threshold with RIDGER">
+        <img src="assets/hero_thr.webp" alt="Pulmonary artery tree at the default 0.5 threshold: distal branches are missing" width="2400" height="1801">
+        <div class="over"><img src="assets/hero_ridger.webp" alt="The same tree read by RIDGER: distal branches recovered in red" width="2400" height="1801"></div>
+        <div class="prob"><img src="assets/hero_prob.webp" alt="Probability map of the same patient" width="2400" height="1801"></div>
+        <div class="bar"></div><div class="knob"><svg viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5 3 10l4 5M13 5l4 5-4 5"/></svg></div>
+        <span class="tag l">Threshold 0.5</span><span class="tag r">RIDGER</span>
+      </div>
+      <div class="cmp zoom" aria-hidden="true">
+        <img src="assets/hero_thr_zoom.webp" alt="" width="2400" height="620">
+        <div class="over"><img src="assets/hero_ridger_zoom.webp" alt="" width="2400" height="620"></div>
+        <div class="prob"><img src="assets/hero_prob_zoom.webp" alt="" width="2400" height="620"></div>
+        <div class="bar"></div>
+      </div>
+    </div>
+    <div class="hctrl">
+      <div class="seg" role="group" aria-label="View">
+        <button data-mode="compare" aria-pressed="true">Compare</button><button data-mode="prob" aria-pressed="false">Probability map</button>
+      </div>
+      <div class="legend"><span><i style="background:#A9B0B7"></i>kept by the threshold</span><span><i style="background:var(--ridger)"></i>recovered below it</span></div>
+      <p class="cap">A pulmonary artery tree from a held-out CT scan; the strip magnifies the boxed region. Distal tree connected to the root: 58% with the threshold, 95% with RIDGER.</p>
+    </div>
+  </div>
+</header>
+
+<section id="finding">
+  <div class="col">
+    <div class="kicker">The finding</div>
+    <h2 class="reveal">The network saw it. The threshold dropped it.</h2>
+    <p class="sub reveal">A network gives every voxel a probability, and a fixed threshold of 0.5 turns that map into a mask. Follow one vessel from its root to its tip.</p>
+  </div>
+  <div class="wide fig split reveal">
+    <div>
+      <svg id="sea" role="img" aria-label="Probability along one vessel from the root to its tip, with a movable threshold"></svg>
+      <div class="ctl"><span>Threshold</span><input type="range" id="seaSl" min="0" max="100" value="0" aria-label="Threshold"><b id="seaVal">0.5</b></div>
+    </div>
+    <div class="side">
+      <p class="say" id="seaSay"></p>
+      <div class="nums">
+        <div class="num"><b>59<small>%</small><i>·</i>58<small>%</small></b><span>of the distal tree that the 0.5 mask misses still shows in the map (coronary, pulmonary).</span></div>
+        <div class="num"><b>4–16<small>%</small></b><span>of what a lower threshold adds makes the tree longer. The rest makes vessels thicker.</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="demo">
+  <div class="col">
+    <div class="kicker">Demo</div>
+    <h2 class="reveal">Lower the threshold, or follow the ridges.</h2>
+    <p class="sub reveal">Move the threshold and watch where the new pixels go. Then switch to RIDGER.</p>
+  </div>
+  <div class="wide fig split reveal">
+    <div>
+      <canvas class="px" id="cv" width="1680" height="1350" aria-label="Interactive probability map with the selected readout drawn on top"></canvas>
+      <div class="legend under"><span><i style="background:#A9B0B7"></i>0.5 mask</span><span><i style="background:var(--control)"></i>added by threshold</span><span><i style="background:var(--island)"></i>not connected</span><span><i style="background:var(--ridger)"></i>added by RIDGER</span></div>
+    </div>
+    <div class="side">
+      <div class="seg" role="group" aria-label="Readout"><button id="mThr" aria-pressed="true">Threshold</button><button id="mRid" aria-pressed="false">RIDGER</button></div>
+      <div class="ctl"><span id="slName">Threshold</span><input type="range" id="sl" min="0" max="71" value="0" step="1"><b id="slVal">0.5</b></div>
+      <div class="readout"><span>Reaching rate<b id="mR">–</b></span><span>Extra area<b id="mV">–</b></span></div>
+      <p class="say" id="say"></p>
+      <svg id="rv" role="img" aria-label="Reaching rate against extra area for thresholds and for RIDGER"></svg>
+      <p class="cap">A 2D illustration with real coronary geometry and synthetic probabilities. Reaching rate: how much of the distal tree is connected to the root. Extra area: what is drawn outside the true vessel.</p>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="col">
+    <div class="kicker">How it works</div>
+    <h2 class="reveal">Choose branches, not voxels.</h2>
+    <p class="sub reveal">RIDGER keeps the 0.5 mask and decides, branch by branch, what to add. Where a branch goes and how wide it is are settled separately.</p>
+  </div>
+  <div class="wide fig split reveal">
+    <div><canvas class="px" id="mcv" width="1680" height="1350" aria-label="The current step drawn on the 2D example"></canvas></div>
+    <div class="side">
+      <div class="stepl" id="tabs" role="group" aria-label="Steps"></div>
+    </div>
+  </div>
+</section>
+
+<section id="results">
+  <div class="col">
+    <div class="kicker">Results</div>
+    <h2 class="reveal">Further, at the same volume.</h2>
+    <p class="sub reveal">Every method gets the same extra volume on every patient. RIDGER reaches furthest.</p>
+  </div>
+  <div class="wide">
+    <div class="nums four reveal">
+      <div class="num"><b>77<i>→</i>91<small>%</small></b><span>reaching rate on coronary CTA, 0.5 threshold → RIDGER.</span></div>
+      <div class="num"><b>80<i>→</i>96<small>%</small></b><span>on pulmonary CT, same network weights.</span></div>
+      <div class="num"><b>92–93<small>%</small></b><span>of cut vessel tips restored. Best threshold: 60–73%.</span></div>
+      <div class="num"><b>98<small>%</small></b><span>of sampled additions judged vessels by blinded readers.</span></div>
+    </div>
+
+    <div class="block reveal">
+      <h3>Reaching rate (%)</h3>
+      <p>Each line is the gain over the default 0.5 threshold, on held-out test patients. The float16 control is our strongest threshold baseline: it lowers the threshold as far as 10<sup>−4</sup> and trims what that adds.</p>
+      <div class="split even" id="reach" style="margin-top:6px"></div>
+    </div>
+    <div class="split even block">
+      <div class="reveal">
+        <h3>Tested where the answer is known</h3>
+        <p class="desc">We cut the last 10 mm off every vessel tip and asked each method to grow it back. Share restored (%).</p>
+        <div class="rows" id="repair"></div>
+      </div>
+      <div class="reveal">
+        <h3>Read blind by clinicians</h3>
+        <p class="desc">Readers judged the new pieces without knowing which method drew them. Share judged to be a vessel (%).</p>
+        <div class="rows" id="readers"></div>
+      </div>
+    </div>
+    <div class="block reveal">
+      <h3>Not only vessels</h3>
+      <p>The same code on other tree-like structures. Reaching rate, 0.5 threshold → RIDGER.</p>
+      <div class="nums three" style="margin-top:18px">
+        <div class="num"><b>71<i>→</i>95<small>%</small></b><span>Airways on CT</span></div>
+        <div class="num"><b>83<i>→</i>88<small>%</small></b><span>Retinal vessels</span></div>
+        <div class="num"><b>80<i>→</i>85<small>%</small></b><span>Roads in aerial images</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="gallery">
+  <div class="col">
+    <div class="kicker">Gallery</div>
+    <h2 class="reveal">See the whole tree.</h2>
+    <p class="sub reveal">Held-out test patients. Grey is what the 0.5 threshold kept. Red is what RIDGER brought back.</p>
+  </div>
+  <div class="wide fig reveal"><div class="cases" id="cases"></div></div>
+</section>
+
+<section id="paper">
+  <div class="wide split even">
+    <div>
+      <div class="kicker">Paper</div>
+      <h2 class="reveal">Read the details.</h2>
+      <p class="sub reveal">Method, proofs, every comparison and the reader study are in the paper.</p>
+      <div class="btns reveal" style="margin-top:26px">
+        <a class="btn" href="paper.pdf">Read the paper</a>
+        <a class="btn ghost" aria-disabled="true" title="The arXiv link will be added here">arXiv · soon</a>
+        <a class="btn ghost" aria-disabled="true" title="The code will be released">Code · soon</a>
+        <button class="btn ghost" id="copy">Copy BibTeX</button>
+      </div>
+    </div>
+<pre id="bib">@misc{chen2026ridger,
+  title  = {Seen but Not Connected: Recovering Vessel Trees Below the Threshold},
+  author = {Chen, Yihao and Wang, Xuefeng},
+  year   = {2026},
+  note   = {Preprint}
+}</pre>
+  </div>
+</section>
+
+<footer><div class="col">Data: ImageCAS-X, HiPaS, ASOCA, AeroPath, FIVES and Massachusetts Roads, all public. © 2026 the authors.</div></footer>
+<div class="tip" id="tip"></div>
+
+<script src="data/demo.js"></script>
+<script>
+(function(){
+"use strict";
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const C = {ridger:"#E64B35", control:"#3B64B0", thr:"#5E6B78", def:"#A9B0B7", island:"#9DB3E0"};
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const onResize = (el, f) => new ResizeObserver(() => f()).observe(el);
+const onTheme = f => new MutationObserver(f).observe(document.documentElement, {attributes:true, attributeFilter:["data-theme"]});
+
+$("#theme").onclick = () => { const r = document.documentElement, dark = r.dataset.theme ? r.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; r.dataset.theme = dark ? "light" : "dark"; };
+const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), {threshold:.1});
+$$(".reveal").forEach(el => io.observe(el));
+
+/* ---------- hero compare ---------- */
+const st1 = $("#stage1"), cmps = $$("#stage1 .cmp");
+function setPos(p){ p = Math.max(0, Math.min(100, p)); cmps.forEach(c => c.style.setProperty("--pos", p + "%")); st1.dataset.pos = p; }
+function fromEvent(c, e){ const r = c.getBoundingClientRect(); setPos((e.clientX - r.left) / r.width * 100); }
+cmps.forEach(c => {
+  c.addEventListener("pointermove", e => { if (st1.dataset.mode !== "compare") return; if (e.pointerType === "mouse" || e.buttons) { st1.classList.remove("anim"); fromEvent(c, e); } });
+  c.addEventListener("pointerdown", e => { if (st1.dataset.mode !== "compare") return; st1.classList.remove("anim"); fromEvent(c, e); });
+});
+cmps[0].addEventListener("keydown", e => { if (st1.dataset.mode !== "compare") return; const d = e.key === "ArrowLeft" ? -4 : e.key === "ArrowRight" ? 4 : 0; if (d) { setPos((+st1.dataset.pos || 50) + d); e.preventDefault(); } });
+$$("#stage1 .seg button").forEach(b => b.onclick = () => { const m = b.dataset.mode; st1.dataset.mode = m; $$("#stage1 .seg button").forEach(x => x.setAttribute("aria-pressed", x === b)); st1.classList.add("anim"); setPos(m === "thr" ? 100 : m === "rid" ? 0 : 50); });
+setPos(50);
+if (!reduce) { let played = false; new IntersectionObserver((es, o) => { if (es[0].isIntersecting && !played) { played = true; o.disconnect(); st1.classList.add("anim");
+  [[600, 24], [1300, 72], [2000, 50]].forEach(([t, p]) => setTimeout(() => { if (st1.classList.contains("anim") && st1.dataset.mode === "compare") setPos(p); }, t)); } }, {threshold:.4}).observe(st1); }
+
+const tip = $("#tip");
+function bindTip(el, html){ el.addEventListener("mousemove", e => { tip.innerHTML = typeof html === "function" ? html() : html; tip.style.opacity = 1; tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14) + "px"; tip.style.top = (e.clientY + 16) + "px"; }); el.addEventListener("mouseleave", () => tip.style.opacity = 0); }
+const fmtT = t => t >= 0.1 ? t.toFixed(2) : t >= 0.01 ? t.toFixed(3) : t.toPrecision(2);
+
+const D = window.RIDGER_DEMO;
+if (D) {
+  const dec = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const W = D.w, H = D.h, N = W * H, SC = 3;
+  const P = dec(D.p), REF = dec(D.ref), S = dec(D.S), LVL = dec(D.lvl), CON = dec(D.con), RID = new Uint16Array(dec(D.rid).buffer);
+  const edge = new Uint8Array(N);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (!REF[i] && (REF[i-1] || REF[i+1] || REF[i-W] || REF[i+W]) && ((x + y) % 2 === 0)) edge[i] = 1; }
+  const hex = h => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+  const cDef = hex(C.def), cThr = hex(C.control), cIsl = hex(C.island), cRid = hex(C.ridger), cMap = [59, 28, 110];
+  const off = document.createElement("canvas"); off.width = W; off.height = H; const octx = off.getContext("2d"), img = octx.createImageData(W, H), px = img.data;
+  const fontOf = () => getComputedStyle(document.body).fontFamily;
+  /* pixel layers; afterwards the context is in 840-wide units, and ui() enlarges labels on small screens */
+  function paint(ctx, o){
+    const bit = o.rid >= 0 ? 1 << o.rid : 0;
+    for (let i = 0; i < N; i++) {
+      let r = 255, g = 255, b = 255;
+      if (o.map) { const t = Math.pow(P[i] / 255, 1.25) * 0.9 * o.map; r = 255 + (cMap[0]-255)*t; g = 255 + (cMap[1]-255)*t; b = 255 + (cMap[2]-255)*t; }
+      let c = null;
+      if (o.S && S[i]) c = cDef;
+      else if (o.thr >= 0) { if (CON[i] <= o.thr) c = cThr; else if (LVL[i] <= o.thr) c = cIsl; }
+      else if (bit && (RID[i] & bit)) c = cRid;
+      if (c) { r = c[0]; g = c[1]; b = c[2]; }
+      if (o.ref && edge[i] && !c) { r = r*0.4 + 60*0.6; g = g*0.4 + 64*0.6; b = b*0.4 + 72*0.6; }
+      const k = i * 4; px[k] = r; px[k+1] = g; px[k+2] = b; px[k+3] = 255;
+    }
+    octx.putImageData(img, 0, 0); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+    const cw = ctx.canvas.width, ch = ctx.canvas.height;
+    if (o.view) ctx.drawImage(off, o.view.x, o.view.y, o.view.w, o.view.h, 0, 0, cw, ch); else ctx.drawImage(off, 0, 0, cw, ch);
+    const k = cw / (W * SC); ctx.setTransform(k, 0, 0, k, 0, 0);
+  }
+  const ui = cv => Math.max(1, Math.min(2.2, 620 / (cv.clientWidth || 620)));
+  function rootMark(ctx){ const u = ui(ctx.canvas), x = (D.root[1]+.5)*SC, y = (D.root[0]+.5)*SC; ctx.beginPath(); ctx.arc(x, y, 7*u, 0, 6.3); ctx.fillStyle = "#0d0d0d"; ctx.fill(); ctx.lineWidth = 2.5*u; ctx.strokeStyle = "#fff"; ctx.stroke(); ctx.font = "600 " + 15*u + "px " + fontOf(); ctx.fillStyle = "#0d0d0d"; ctx.fillText("root", x + 12*u, y + 5*u); }
+
+  /* ---------- sea-level profile (drawn at the pixel size of its box, so text never shrinks) ---------- */
+  (function(){
+    const svg = $("#sea"), sl = $("#seaSl"), LMIN = -2.6, TMAX = 0.5, TMIN = 0.004;
+    const s = D.prof_s, p = D.prof_p, smax = s[s.length - 1];
+    const tOf = v => TMAX * Math.pow(TMIN / TMAX, v / 100);
+    let G = null;
+    function geom(){ const w = Math.max(280, svg.clientWidth || 680), h = Math.round(Math.max(210, Math.min(340, w * 0.4))); return {w, h, X0: 40, X1: w - 4, Y0: 30, Y1: h - 30}; }
+    function runs(t){ const out = []; let a = -1; for (let i = 0; i <= p.length; i++) { const up = i < p.length && p[i] >= t; if (up && a < 0) a = i; if (!up && a >= 0) { out.push([a, i - 1]); a = -1; } } return out; }
+    function draw(){
+      G = geom(); const {w, h, X0, X1, Y0, Y1} = G; svg.setAttribute("viewBox", `0 0 ${w} ${h}`); svg.style.aspectRatio = w + " / " + h;
+      const fx = v => X0 + v / smax * (X1 - X0), fy = q => Y0 + Math.min(1, Math.log10(Math.max(q, 1e-9)) / LMIN) * (Y1 - Y0);
+      const pts = (a, b) => "M" + s.slice(a, b + 1).map((v, k) => fx(v).toFixed(1) + " " + fy(p[a + k]).toFixed(1)).join("L");
+      const land = pts(0, p.length - 1), small = w < 520, fs = small ? 12 : 13.5;
+      const t = tOf(+sl.value), y = fy(t), fg = css("--fg"), mut = css("--faint"), rs = runs(t);
+      const main = rs.length && rs[0][0] === 0 ? rs[0] : null, isl = rs.filter(r => r !== main);
+      let o = `<defs><clipPath id="under"><rect x="${X0}" y="${y}" width="${X1 - X0}" height="${Y1 - y}"/></clipPath></defs>`;
+      [1, 0.1, 0.01].forEach(q => o += `<line x1="${X0}" x2="${X1}" y1="${fy(q)}" y2="${fy(q)}" stroke="${mut}" stroke-opacity=".22"/><text x="${X0 - 8}" y="${fy(q) + 4}" font-size="12" fill="${mut}" text-anchor="end">${q}</text>`);
+      o += `<text x="0" y="${Y0 - 14}" font-size="12" fill="${mut}">probability</text><text x="${X0}" y="${Y1 + 20}" font-size="12" fill="${mut}">root</text><text x="${X1}" y="${Y1 + 20}" font-size="12" fill="${mut}" text-anchor="end">${small ? "tip" : "tip of the vessel, " + smax.toFixed(0) + " mm away"}</text>`;
+      o += `<path d="${land}L${X1} ${Y1}L${X0} ${Y1}Z" fill="${fg}" fill-opacity=".07"/><rect x="${X0}" y="${y}" width="${X1 - X0}" height="${Y1 - y}" fill="${C.control}" fill-opacity=".13"/>`;
+      o += `<path d="${land}" fill="none" stroke="${C.ridger}" stroke-width="2.5" stroke-dasharray="2 5" stroke-linecap="round" clip-path="url(#under)"/>`;
+      if (main) o += `<path d="${pts(main[0], main[1])}" fill="none" stroke="${fg}" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+      isl.forEach(r => o += `<path d="${pts(r[0], r[1])}" fill="none" stroke="${C.control}" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>`);
+      const pw = small ? 112 : 140;
+      o += `<line x1="${X0}" x2="${X1}" y1="${y}" y2="${y}" stroke="${C.control}" stroke-width="2"/><rect x="${X0 + 8}" y="${y + 6}" width="${pw}" height="22" rx="11" fill="${C.control}"/><text x="${X0 + 8 + pw / 2}" y="${y + 21}" font-size="${small ? 11.5 : 12.5}" fill="#fff" text-anchor="middle" font-weight="600">threshold ${fmtT(t)}</text>`;
+      const lab = (x, yy, txt, col) => `<text x="${x}" y="${yy}" font-size="${fs}" fill="${col}" text-anchor="middle" font-weight="600">${txt}</text>`;
+      const endMain = main ? main[1] : 0, connected = main && main[1] >= p.length - 3;
+      if (main) o += lab(fx((s[main[0]] + s[Math.min(main[1], Math.round(p.length * .6))]) / 2), Y0 - 12, "in the mask", fg);
+      if (isl.length) { const r = isl.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a)); o += lab(Math.min(X1 - 46, fx((s[r[0]] + s[r[1]]) / 2)), fy(Math.max(...p.slice(r[0], r[1] + 1))) - 12, "not connected", C.control); }
+      if (!connected) o += `<text x="${X1 - 6}" y="${Y1 - 10}" font-size="${fs}" fill="${C.ridger}" text-anchor="end" font-weight="600">${small ? "below the threshold" : "below the threshold, still a ridge in the map"}</text>`;
+      svg.innerHTML = o; $("#seaVal").textContent = fmtT(t);
+      const mm = v => v.toFixed(0) + " mm"; let k = 0; for (let i = 0; i < D.levels.length; i++) if (D.levels[i] >= t) k = i;
+      $("#seaSay").innerHTML = connected ? `At <b>${fmtT(t)}</b> the threshold is finally below the whole ridge and the vessel connects to its tip. By now the whole mask has grown by <b>${(D.thrV[k] - D.V_S).toFixed(0)}%</b>, because every vessel got thicker too.`
+        : isl.length ? `At <b>${fmtT(t)}</b> a piece further along rises above the threshold. It is not connected to the root, so the tree is no longer than before.`
+        : `At <b>${fmtT(t)}</b> the mask stops ${mm(s[endMain])} from the root. The last ${mm(smax - s[endMain])} fall below the threshold, yet the map still holds them as a ridge.`;
+    }
+    sl.addEventListener("input", draw);
+    const drag = e => { const r = svg.getBoundingClientRect(), yy = (e.clientY - r.top) / r.height * G.h, q = Math.pow(10, Math.max(0, Math.min(1, (yy - G.Y0) / (G.Y1 - G.Y0))) * LMIN); sl.value = Math.max(0, Math.min(100, Math.log(q / TMAX) / Math.log(TMIN / TMAX) * 100)); draw(); };
+    svg.addEventListener("pointerdown", e => { svg.setPointerCapture(e.pointerId); drag(e); });
+    svg.addEventListener("pointermove", e => { if (e.buttons) drag(e); });
+    onResize(svg.parentElement, draw); onTheme(draw); draw();
+  })();
+
+  /* ---------- playground ---------- */
+  const cv = $("#cv"), ctx = cv.getContext("2d"), sl = $("#sl"), st = {mode:"thr", k:0, j:D.lam_default};
+  function draw(){ paint(ctx, {map:1, S:true, thr: st.mode === "thr" ? st.k : -1, rid: st.mode === "rid" ? st.j : -1, ref:true}); rootMark(ctx); }
+  function bestThrAt(v){ let R = D.R_S, k = 0; for (let i = 0; i < D.thrV.length; i++) if (D.thrV[i] <= v + 1e-9) { R = D.thrR[i]; k = i; } return {R, k}; }
+  const rvs = $("#rv");
+  function chart(){
+    const w = Math.max(260, rvs.clientWidth || 420), h = 190, X0 = 34, X1 = w - 8, Y0 = 18, Y1 = h - 38, ink = css("--fg"), mut = css("--faint");
+    rvs.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    const lx = v => X0 + (Math.log10(Math.max(v, 0.05)) + 1.301) / 3.301 * (X1 - X0), ly = r => Y1 - (r - 60) / 40 * (Y1 - Y0);
+    let o = "";
+    [60, 80, 100].forEach(r => o += `<line x1="${X0}" x2="${X1}" y1="${ly(r)}" y2="${ly(r)}" stroke="${mut}" stroke-opacity=".25"/><text x="${X0-7}" y="${ly(r)+4}" font-size="11.5" fill="${mut}" text-anchor="end">${r}</text>`);
+    [0.1, 1, 10, 100].forEach(v => o += `<text x="${lx(v)}" y="${Y1+16}" font-size="11.5" fill="${mut}" text-anchor="middle">${v}</text>`);
+    o += `<text x="${(X0+X1)/2}" y="${Y1+33}" font-size="12" fill="${mut}" text-anchor="middle">extra area (%, log scale)</text><text x="0" y="${Y0-6}" font-size="12" fill="${mut}">reaching rate (%)</text>`;
+    o += `<polyline fill="none" stroke="${C.thr}" stroke-width="2" points="${D.thrV.map((v,i)=>lx(v)+","+ly(D.thrR[i])).join(" ")}"/>`;
+    const seen = {}, pts = D.ridV.map((v,i)=>[v, D.ridR[i]]).filter(q => { const k = q.join("_"); if (seen[k]) return false; seen[k] = 1; return true; }).sort((a,b)=>a[0]-b[0]);
+    o += `<polyline fill="none" stroke="${C.ridger}" stroke-width="2" points="${pts.map(q=>lx(q[0])+","+ly(q[1])).join(" ")}"/>`;
+    pts.forEach(q => o += `<circle cx="${lx(q[0])}" cy="${ly(q[1])}" r="3.5" fill="${C.ridger}"/>`);
+    o += `<text x="${lx(9)}" y="${ly(72)}" font-size="12" fill="${ink}" text-anchor="middle">thresholds</text><text x="${lx(0.25)}" y="${ly(96)}" font-size="12" fill="${ink}" text-anchor="middle" font-weight="600">RIDGER</text>`;
+    const cur = st.mode === "thr" ? [D.thrV[st.k], D.thrR[st.k], C.control] : [D.ridV[st.j], D.ridR[st.j], C.ridger];
+    o += `<circle cx="${lx(cur[0])}" cy="${ly(cur[1])}" r="7" fill="${cur[2]}" stroke="${css("--bg")}" stroke-width="2.5"/>`;
+    rvs.innerHTML = o;
+  }
+  function update(){
+    const thr = st.mode === "thr", R = thr ? D.thrR[st.k] : D.ridR[st.j], V = thr ? D.thrV[st.k] : D.ridV[st.j];
+    $("#slVal").textContent = thr ? fmtT(D.levels[st.k]) : "λ = " + D.lams[st.j];
+    $("#mR").textContent = R.toFixed(1) + "%"; $("#mV").textContent = V.toFixed(V < 10 ? 2 : 1) + "%";
+    let s;
+    if (thr) { if (st.k === 0) s = "The <b>0.5 mask</b> reaches " + R.toFixed(0) + "% of the distal tree. Several branches stop early, although the map still shows them.";
+      else { const dR = R - D.R_S, dV = V - D.V_S; s = "At " + fmtT(D.levels[st.k]) + " the mask reaches <b>" + dR.toFixed(1) + " points</b> further and paints <b>" + dV.toFixed(dV < 10 ? 2 : 1) + "%</b> extra area. " + (V > 8 ? "Most of it thickens vessels that were already there." : "Vessels get thicker before the missing branches appear."); } }
+    else { const b = bestThrAt(V); s = "RIDGER reaches <b>" + R.toFixed(1) + "%</b> with " + V.toFixed(2) + "% extra area. The best threshold with the same extra area reaches <b>" + b.R.toFixed(1) + "%</b>."; }
+    $("#say").innerHTML = s; draw(); chart();
+  }
+  function mode(m){ st.mode = m; const thr = m === "thr"; $("#mThr").setAttribute("aria-pressed", thr); $("#mRid").setAttribute("aria-pressed", !thr);
+    $("#slName").textContent = thr ? "Threshold" : "Weight λ"; sl.max = thr ? D.levels.length - 1 : D.lams.length - 1; sl.value = thr ? st.k : st.j; update(); }
+  sl.addEventListener("input", () => { if (st.mode === "thr") st.k = +sl.value; else st.j = +sl.value; update(); });
+  $("#mThr").onclick = () => mode("thr"); $("#mRid").onclick = () => mode("rid");
+  onResize(cv, () => { draw(); chart(); }); onTheme(chart); mode("thr");
+
+  /* ---------- how it works ---------- */
+  const mcv = $("#mcv"), mctx = mcv.getContext("2d");
+  const STEPS = [
+    ["Map", "Start from the probability map", "The input is the map and its 0.5 mask, grown from the root. Nothing else is read: no image, no label."],
+    ["Ridges", "Trace the ridges into a tree", "Every faint ridge beyond the mask is followed back to it along the map. Cut at the forks, the ridges become segments of one tree rooted at the mask."],
+    ["Value", "Value each segment", "A segment is worth the length it adds, weighted by how sharp its ridge is, minus the volume it would paint: <span class='math'>u = qL − λ(1 − q)Vol</span>. Red segments pay for themselves, grey ones do not."],
+    ["Select", "Keep the best subtree", "One pass from the tips to the root keeps the best connected set. A faint stretch survives when the branch beyond it is worth more, and a side twig that paints more than it adds is cut."],
+    ["Draw", "Draw each branch at its own width", "Kept branches are drawn at the width measured from the map, so thin distal vessels stay thin. The 0.5 mask itself is never changed."]
+  ];
+  const VIEW = {x:96, y:6, w:180, h:144.64}, K = W * SC / VIEW.w, tx = v => (v[1] + .5 - VIEW.x) * K, ty = v => (v[0] + .5 - VIEW.y) * K;
+  function line(nodes, col, w, dash){ const u = ui(mcv); mctx.beginPath(); nodes.forEach((v, i) => i ? mctx.lineTo(tx(v), ty(v)) : mctx.moveTo(tx(v), ty(v))); mctx.strokeStyle = col; mctx.lineWidth = w * Math.sqrt(u); mctx.lineCap = "round"; mctx.lineJoin = "round"; mctx.setLineDash(dash || []); mctx.stroke(); mctx.setLineDash([]); }
+  function callout(v, txt, col, dx, dy){ const u = ui(mcv), x = tx(v), y = ty(v); mctx.font = "600 " + 19*u + "px " + fontOf(); const w = mctx.measureText(txt).width + 26*u, bh = 34*u, bx = Math.max(6, Math.min(W*SC - w - 6, x + dx*u)), by = y + dy*u;
+    mctx.beginPath(); mctx.moveTo(x, y); mctx.lineTo(bx + w / 2, by + bh / 2); mctx.strokeStyle = col; mctx.lineWidth = 2*u; mctx.stroke();
+    mctx.fillStyle = "#fff"; mctx.beginPath(); mctx.roundRect(bx, by, w, bh, bh / 2); mctx.fill(); mctx.stroke(); mctx.fillStyle = col; mctx.fillText(txt, bx + 13*u, by + 23.5*u); }
+  const real = D.segs.filter(s => s.n.length > 2);
+  const faint = real.filter(s => s.kept && s.u < 0).sort((a, b) => b.g - a.g)[0], twig = real.filter(s => !s.kept).sort((a, b) => a.u - b.u)[0];
+  let cur = 0, auto = null;
+  function step(i){
+    if (i === 0) paint(mctx, {map:1, S:false, thr:-1, rid:-1, ref:false, view:VIEW});
+    else if (i < 4) paint(mctx, {map:.45, S:true, thr:-1, rid:-1, ref:false, view:VIEW});
+    else paint(mctx, {map:0, S:true, thr:-1, rid:D.lam_default, ref:true, view:VIEW});
+    if (i === 1) real.forEach(s => line(s.n, "#0d0d0d", 4.5));
+    if (i === 2) { real.forEach(s => line(s.n, s.u >= 0 ? C.ridger : C.thr, 7)); if (faint) callout(faint.n[faint.n.length >> 1], "worth less than it paints", "#5E6B78", -250, 70); }
+    if (i === 3) { real.filter(s => !s.kept).forEach(s => line(s.n, "#8e8ea0", 3.5, [3, 10])); real.filter(s => s.kept).forEach(s => line(s.n, C.ridger, 7.5));
+      if (faint) callout(faint.n[faint.n.length >> 1], "faint, but kept", C.ridger, -190, 70); if (twig) callout(twig.n[twig.n.length - 1], "cut", "#5d5d6b", 30, 30); }
+  }
+  const tabs = $("#tabs");
+  function pick(i, user){ cur = i; [...tabs.children].forEach((c, k) => c.setAttribute("aria-pressed", k === i)); step(i); if (user && auto) { clearInterval(auto); auto = null; } }
+  STEPS.forEach((s, i) => { const b = document.createElement("button"); b.innerHTML = '<span class="n">' + (i + 1) + '</span><b>' + s[1] + '</b><span class="d">' + s[2] + '</span>'; b.onclick = () => pick(i, true); tabs.appendChild(b); });
+  pick(0); onResize(mcv, () => step(cur));
+  if (!reduce && matchMedia("(min-width:960px)").matches) new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); auto = setInterval(() => pick((cur + 1) % STEPS.length), 3400); } }, {threshold:.5}).observe(mcv);
+}
+
+/* ---------- results ---------- */
+const READOUTS = ["Default threshold (0.5)", "Best 8-bit threshold", "Hysteresis", "Freeze-and-grow", "Minimal-path bridging", "Ridge tracking", "DiMorSC", "Float16 control (ours)", "RIDGER"];
+const PAIRS = [
+  {name:"Coronary CTA", n:160, R:[77.31,78.99,78.80,78.03,79.49,78.11,80.08,84.65,91.03], V:[5.00,6.54,5.55,5.73,5.49,5.19,5.11,5.83,6.67]},
+  {name:"Pulmonary CT", n:49, R:[79.86,83.44,83.02,81.43,83.15,85.24,85.10,90.51,96.30], V:[8.75,12.82,12.01,10.02,9.19,9.65,9.14,12.09,12.87]}
+];
+const LO = 70, HI = 100, pos = v => (v - LO) / (HI - LO) * 100;
+const reach = $("#reach");
+PAIRS.forEach(p => { const panel = document.createElement("div"), b0 = pos(p.R[0]);
+  panel.innerHTML = `<div class="grp">${p.name} · ${p.n} patients</div>`;
+  READOUTS.forEach((n, i) => { const r = document.createElement("div"); r.className = "row" + (i === 8 ? " us" : "");
+    const col = i === 8 ? C.ridger : i === 7 ? C.control : i === 0 ? C.def : C.thr;
+    r.innerHTML = `<div class="name">${n}</div><div class="track"><i class="base" style="left:${b0}%"></i><i class="gain" data-w="${pos(p.R[i]) - b0}" style="left:${b0}%; background:${col}"></i><i class="dot" data-x="${pos(p.R[i])}" style="left:${b0}%; background:${col}"></i></div><div class="val">${p.R[i].toFixed(1)}</div>`;
+    panel.appendChild(r); bindTip(r, `<b>${n}</b><br>reaching rate ${p.R[i].toFixed(2)}% · extra volume ${p.V[i].toFixed(2)}%`); });
+  panel.insertAdjacentHTML("beforeend", `<div class="axis"><span></span><div class="ticks">${[70, 80, 90, 100].map(t => `<span style="left:${pos(t)}%">${t}</span>`).join("")}</div><span></span></div><p class="note">+${(p.R[8]-p.R[1]).toFixed(1)} points over the best threshold, +${(p.R[8]-p.R[7]).toFixed(1)} over our strongest threshold baseline.</p>`);
+  reach.appendChild(panel); });
+new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); reach.querySelectorAll(".dot").forEach(d => d.style.left = d.dataset.x + "%"); reach.querySelectorAll(".gain").forEach(g => g.style.width = g.dataset.w + "%"); } }, {threshold:.15}).observe(reach);
+
+function bars(el, items){ const host = $(el); items.forEach(it => { if (it.head) { const h = document.createElement("div"); h.className = "grp"; h.textContent = it.head; host.appendChild(h); return; }
+  const r = document.createElement("div"); r.className = "row" + (it.us ? " us" : "");
+  r.innerHTML = `<div class="name">${it.name}</div><div class="track"><div class="bar2" data-w="${it.v}" style="background:${it.c}"></div></div><div class="val">${it.v.toFixed(1)}</div>`; host.appendChild(r); if (it.tip) bindTip(r, it.tip); });
+  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); host.querySelectorAll(".bar2").forEach(b => b.style.width = b.dataset.w + "%"); } }, {threshold:.2}).observe(host); }
+bars("#repair", [
+  {head:"Coronary CTA"}, {name:"Best threshold", v:67.5, c:C.thr}, {name:"Float16 control", v:79.5, c:C.control}, {name:"RIDGER", v:93.0, c:C.ridger, us:1},
+  {head:"Pulmonary CT"}, {name:"Best threshold", v:59.6, c:C.thr}, {name:"Float16 control", v:67.4, c:C.control}, {name:"RIDGER", v:92.6, c:C.ridger, us:1}
+]);
+bars("#readers", [
+  {head:"Pulmonary CT · six readers"}, {name:"RIDGER additions", v:97.9, c:C.ridger, us:1, tip:"188 of 192 answers"}, {name:"Control additions", v:97.9, c:C.control, tip:"188 of 192 answers"}, {name:"Distant fragments", v:16.7, c:C.def, tip:"fragments of the map far from any vessel: the noise check"},
+  {head:"Coronary CTA · two physicians"}, {name:"RIDGER additions", v:93.8, c:C.ridger, us:1, tip:"95% interval 85.5 to 100"}, {name:"Control additions", v:98.1, c:C.control, tip:"95% interval 94.0 to 100; the difference to RIDGER includes zero"}, {name:"Distant fragments", v:8.3, c:C.def}
+]);
+
+/* ---------- gallery ---------- */
+const CASES = [
+  {a:"Coronary CTA", id:"imagecasx_830", r0:67, r1:94}, {a:"Coronary CTA", id:"imagecasx_454", r0:83, r1:100}, {a:"Coronary CTA", id:"imagecasx_125", r0:70, r1:88},
+  {a:"Pulmonary CT", id:"hipas_099", r0:71, r1:94}, {a:"Pulmonary CT", id:"hipas_189", r0:62, r1:89}, {a:"Pulmonary CT", id:"hipas_173", r0:87, r1:96}
+];
+const knob = '<div class="bar"></div><div class="knob"><svg viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5 3 10l4 5M13 5l4 5-4 5"/></svg></div>';
+CASES.forEach(c => { const el = document.createElement("div"); el.className = "case";
+  el.innerHTML = `<div class="paper"><div class="cmp solo" tabindex="0" aria-label="Move across to compare the threshold with RIDGER"><img src="assets/case_${c.id}_thr.webp" alt="0.5 threshold" width="1600" height="908" loading="lazy"><div class="over"><img src="assets/case_${c.id}_ridger.webp" alt="RIDGER" width="1600" height="908" loading="lazy"></div>${knob}</div></div><div class="meta"><span>${c.a} · reaching rate</span><b>${c.r0}<i> → </i>${c.r1}%</b></div>`;
+  const cm = el.querySelector(".cmp"), set = e => { const r = cm.getBoundingClientRect(); cm.style.setProperty("--pos", Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)) + "%"); };
+  cm.addEventListener("pointermove", e => { if (e.pointerType === "mouse" || e.buttons) set(e); }); cm.addEventListener("pointerdown", set); $("#cases").appendChild(el); });
+$("#copy").onclick = async () => { try { await navigator.clipboard.writeText($("#bib").textContent); $("#copy").textContent = "Copied"; setTimeout(() => $("#copy").textContent = "Copy BibTeX", 1400); } catch (e) {} };
+})();
+</script>
+</body>
+</html>
